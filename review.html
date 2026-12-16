@@ -1,0 +1,98 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hazard Reporting</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#111}
+header{display:flex;align-items:center;gap:8px;padding:12px 16px;background:#fff;border-bottom:1px solid #ddd;position:sticky;top:0}
+header h1{font-size:20px;margin:0;flex:1}.logo{height:34px}.q{width:34px;height:34px;border-radius:50%;border:2px solid #333;background:#fff;font-weight:700;font-size:17px}
+main{max-width:640px;margin:auto;padding:16px}label{display:block;font-weight:600;margin:14px 0 6px}
+select,input,textarea{width:100%;padding:12px;font-size:16px;border:1px solid #bbb;border-radius:8px;background:#fff}
+button{padding:13px 16px;font-size:16px;font-weight:700;border:0;border-radius:8px;background:#b3001b;color:#fff;cursor:pointer}
+button.alt{background:#333}button.ghost{background:#e8ecf0;color:#111}.row{display:flex;gap:8px}.row>*{flex:1}
+.tabs{display:flex;gap:8px;margin-bottom:8px}.tabs button{flex:1;background:#e8ecf0;color:#111}.tabs button.on{background:#b3001b;color:#fff}
+.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:14px;margin:12px 0}.big{font-size:30px;font-weight:800;text-align:center}
+.note{background:#fff3cd;border:1px solid #e6c65c;border-radius:8px;padding:12px;font-weight:600}
+.danger{color:#b3001b;font-weight:800}.muted{color:#555}.hidden{display:none}img.photo{max-width:100%;border-radius:8px}
+dialog{max-width:92vw;width:560px;border:0;border-radius:12px}dialog::backdrop{background:rgba(0,0,0,.5)}
+.chip{padding:8px 10px;font-size:14px;background:#e8ecf0;color:#111}.chip.on{background:#b3001b;color:#fff}
+</style></head><body>
+<header><h1 id="title">Report a Hazard</h1><img class="logo" src="concord-logo-black.jpg" alt="Concord Premium Meats"><button class="q" id="guideBtn" aria-label="Guide">?</button></header>
+<main id="app"></main>
+<dialog id="guide"><div id="guideBody"></div><button onclick="document.getElementById('guide').close()">Close</button></dialog>
+<script>
+const SB='https://rwmjbnslwhvvlvajasfr.supabase.co', KEY='sb_publishable_1WHkM40GgGx5YmVqslzolw_8ohG-5Hb';
+const REVIEW=location.pathname.endsWith('review.html');
+let pw='',photoData=null,reports=[],filter='All',fails=0,lockUntil=0;
+async function rpc(fn,args){const r=await fetch(SB+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:JSON.stringify(args||{})});
+ const t=await r.text();let d;try{d=JSON.parse(t)}catch{d=t} if(!r.ok)throw new Error((d&&d.message)||t||r.status);return d}
+const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('guideBtn').onclick=()=>{$('guideBody').innerHTML=REVIEW?`<h2>Guide</h2><ol><li>Password only, no username. At least 8 characters, letters and numbers.</li><li>Maximum 5 management passwords. Add Password Slot inside Review for one more person.</li><li>Tap a report. Set risk, corrective action, status. Save.</li><li>Email Alerts: test mode, no real email sent.</li></ol>`
+:`<h2>Guide</h2><ol><li>Choose hazard type and department.</li><li>Enter location and description.</li><li>Immediate danger: Yes or No.</li><li>Photo optional: Take Photo or Upload / Browse Gallery.</li><li>Name / ID optional. Submit Report.</li><li>Save your tracking number to track the progress of your report.</li><li>Track: enter tracking number, Check Status.</li></ol>`;$('guide').showModal()};
+
+function employee(){
+ $('title').textContent='Report a Hazard';
+ $('app').innerHTML=`<div class="tabs"><button id="tR" class="on">Report</button><button id="tT">Track</button></div><div id="pane"></div>`;
+ $('tR').onclick=()=>{ $('tR').classList.add('on');$('tT').classList.remove('on');reportForm()};
+ $('tT').onclick=()=>{ $('tT').classList.add('on');$('tR').classList.remove('on');trackForm()};
+ reportForm();
+}
+function reportForm(){photoData=null;$('pane').innerHTML=`
+<label>Hazard Type</label><select id="type"><option>Hazard</option><option>Unsafe Condition</option><option>Unsafe Act</option><option>Near Miss</option></select>
+<label>Department</label><select id="dept"><option>Shipping &amp; Receiving</option><option>Warehouse Inventory</option><option>Production</option><option>Sanitation</option><option>Maintenance</option><option>Quality Assurance</option><option>Other</option></select>
+<label>Location</label><input id="loc">
+<label>Description</label><textarea id="desc" rows="4"></textarea>
+<label>Immediate Danger</label><select id="danger"><option value="false">No</option><option value="true">Yes</option></select>
+<label>Photo (Optional)</label><div class="row"><button type="button" class="alt" id="take">Take Photo</button><button type="button" class="alt" id="up">Upload / Browse Gallery</button></div>
+<input type="file" id="cam" accept="image/*" capture="environment" class="hidden"><input type="file" id="gal" accept="image/*" class="hidden"><div id="prev"></div>
+<label>Name / ID (Optional)</label><input id="reporter">
+<p><button id="submit" style="width:100%">Submit Report</button></p><p id="msg"></p>`;
+ $('take').onclick=()=>$('cam').click();$('up').onclick=()=>$('gal').click();
+ const onPhoto=e=>{const f=e.target.files[0];if(!f)return;const img=new Image();img.onload=()=>{const c=document.createElement('canvas');const s=Math.min(1,1200/Math.max(img.width,img.height));c.width=img.width*s;c.height=img.height*s;c.getContext('2d').drawImage(img,0,0,c.width,c.height);photoData=c.toDataURL('image/jpeg',.8);$('prev').innerHTML='<img class="photo" src="'+photoData+'">'};img.src=URL.createObjectURL(f)};
+ $('cam').onchange=onPhoto;$('gal').onchange=onPhoto;
+ $('submit').onclick=async()=>{try{$('msg').textContent='Submitting…';
+  const t=await rpc('hazard_submit',{p_type:$('type').value,p_dept:$('dept').value,p_loc:$('loc').value,p_desc:$('desc').value,p_danger:$('danger').value==='true',p_photo:photoData,p_reporter:$('reporter').value});
+  $('pane').innerHTML=`<div class="card"><h2 style="text-align:center">Report Received</h2><div class="big">${esc(t)}</div><p class="note">Save your tracking number to track the progress of your report.</p><button style="width:100%" onclick="document.getElementById('tT').click()">Track Report</button></div>`;
+ }catch(e){$('msg').textContent=e.message}};
+}
+function trackForm(){$('pane').innerHTML=`<label>Tracking Number</label><input id="trk"><p><button id="chk" style="width:100%">Check Status</button></p><div id="out"></div>`;
+ $('chk').onclick=async()=>{try{const d=await rpc('hazard_track',{p_tracking:$('trk').value});
+  $('out').innerHTML=d?`<div class="card"><div class="big">${esc(d.tracking)}</div><p><b>Status:</b> ${esc(d.status)}</p>${d.corrective?`<p><b>Corrective Action:</b> ${esc(d.corrective)}</p>`:''}</div>`:'<p>Not found.</p>';
+ }catch(e){$('out').textContent=e.message}}}
+
+async function reviewLogin(){
+ $('title').textContent='Review Reports';
+ let st={count:0,limit:5,can_create:true};try{st=await rpc('hazard_review_state')}catch(e){}
+ $('app').innerHTML=`<div class="card"><label>Password</label><input type="password" id="pw">
+ <p><button id="unlock" style="width:100%">Unlock</button></p>
+ ${st.can_create?`<label>New Password</label><input type="password" id="npw"><label>Confirm Password</label><input type="password" id="cpw"><p><button id="create" class="alt" style="width:100%">Create Password</button></p>`:''}
+ <p id="msg"></p></div>`;
+ $('unlock').onclick=async()=>{if(Date.now()<lockUntil){$('msg').textContent='Locked. Try again later.';return}
+  try{const ok=await rpc('hazard_verify',{p_pw:$('pw').value});if(!ok)throw new Error('Wrong password');pw=$('pw').value;fails=0;reviewHome()}
+  catch(e){fails++;if(fails>=5){lockUntil=Date.now()+15*60000;fails=0}$('msg').textContent=e.message}};
+ const cr=$('create');if(cr)cr.onclick=async()=>{if($('npw').value!==$('cpw').value){$('msg').textContent='Passwords do not match.';return}
+  try{await rpc('hazard_create_password',{p_pw:$('npw').value});pw=$('npw').value;reviewHome()}catch(e){$('msg').textContent=e.message}};
+}
+async function reviewHome(){
+ reports=await rpc('hazard_list',{p_pw:pw});const st=await rpc('hazard_review_state');const nt=await rpc('hazard_get_notify',{p_pw:pw});
+ const counts=s=>s==='All'?reports.length:reports.filter(r=>r.status===s).length;
+ $('app').innerHTML=`<div class="row" style="flex-wrap:wrap">${['All','New','In Review','Action Taken','Closed'].map(s=>`<button class="chip ${filter===s?'on':''}" data-f="${s}">${s} (${counts(s)})</button>`).join('')}</div>
+ <div id="list"></div>
+ <div class="card"><h3>Management Passwords</h3><p>${st.count} of ${st.limit}</p><button id="slot" class="alt">Add Password Slot</button> <button id="lock" class="ghost">Lock</button><p id="smsg"></p></div>
+ <div class="card"><h3>Email Alerts</h3><p class="muted">Test Mode</p>
+ ${nt.recipients.map((r,i)=>`<label>${['Jane','Shedrack','Kai','Jay'][i]||'Recipient'}</label><input class="rcpt" value="${esc(r)}">`).join('')}
+ <label>Sender</label><input id="sender" value="${esc(nt.sender)}"><p><button id="saveNt" class="alt">Save</button></p><p id="nmsg"></p></div>`;
+ document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{filter=b.dataset.f;reviewHome()});
+ const list=reports.filter(r=>filter==='All'||r.status===filter);
+ $('list').innerHTML=list.length?list.map(r=>`<div class="card" data-id="${r.id}"><b>${esc(r.tracking)}</b> · ${esc(r.status)} ${r.immediate_danger?'<span class="danger">Immediate Danger</span>':''}<br>${esc(r.hazard_type)} · ${esc(r.department)}<br>${esc(r.location)}<p>${esc(r.description)}</p>${r.photo?`<img class="photo" src="${r.photo}">`:''}
+ <label>Risk Level</label><select class="risk"><option></option>${['Low','Medium','High'].map(x=>`<option ${r.risk===x?'selected':''}>${x}</option>`).join('')}</select>
+ <label>Corrective Action</label><textarea class="corr" rows="2">${esc(r.corrective||'')}</textarea>
+ <label>Status</label><select class="stat">${['New','In Review','Action Taken','Closed'].map(x=>`<option ${r.status===x?'selected':''}>${x}</option>`).join('')}</select>
+ <p><button class="save">Save</button></p></div>`).join(''):'<div class="card">No reports.</div>';
+ document.querySelectorAll('.save').forEach(b=>b.onclick=async()=>{const c=b.closest('.card');
+  await rpc('hazard_update',{p_pw:pw,p_id:c.dataset.id,p_status:c.querySelector('.stat').value,p_risk:c.querySelector('.risk').value,p_corrective:c.querySelector('.corr').value});reviewHome()});
+ $('slot').onclick=async()=>{await rpc('hazard_add_slot',{p_pw:pw});reviewHome()};
+ $('lock').onclick=()=>{pw='';reviewLogin()};
+ $('saveNt').onclick=async()=>{await rpc('hazard_set_notify',{p_pw:pw,p_notify:{recipients:[...document.querySelectorAll('.rcpt')].map(x=>x.value),sender:$('sender').value,mode:'test'}});$('nmsg').textContent='Saved. Test Mode.'};
+}
+REVIEW?reviewLogin():employee();
+</script></body></html>
